@@ -74,6 +74,13 @@ const putViv=v=>tx('viv','readwrite',t=>{ t.objectStore('viv').put(v); });
 const getAudio=k=>tx('audio','readonly',t=>req(t.objectStore('audio').get(k)));
 async function delViv(v){ await tx(['viv','audio'],'readwrite',t=>{ t.objectStore('viv').delete(v.id); for(const f of (v.files||[])) t.objectStore('audio').delete(v.id+'/'+f.id); }); }
 // ---- reading the .bmpv file made by the player on the computer ----
+// several files: the parts of one vivencia (name.part1of3.bmpv …) are joined back in order
+async function importFiles(list){ list=[...(list||[])]; if(!list.length) return;
+  const parts=list.map(f=>({f,m:String(f.name||'').match(/\.part(\d+)of(\d+)\.bmpv$/i)}));
+  const whole=parts.filter(x=>!x.m).map(x=>x.f), groups=new Map();
+  for(const x of parts.filter(x=>x.m)){ const base=x.f.name.replace(/\.part\d+of\d+\.bmpv$/i,''); const g=groups.get(base)||{n:+x.m[2],p:[]}; g.p[+x.m[1]-1]=x.f; groups.set(base,g); }
+  for(const f of whole) await importFile(f);
+  for(const [base,g] of groups){ const have=g.p.filter(Boolean).length; if(have<g.n){ toast(`חסרים חלקים של "${base}": יש ${have} מתוך ${g.n} - בחר את כולם יחד`); continue; } await importFile(new Blob(g.p,{type:'application/octet-stream'})); } }
 async function importFile(file){
   const head=new Uint8Array(await file.slice(0,9).arrayBuffer());
   if(String.fromCharCode(...head.slice(0,5))!=='BMPV1'){ toast('זה לא קובץ ויונסיה לטלפון (.bmpv)'); return; }
@@ -93,10 +100,10 @@ async function importFile(file){
 // ---- home: the vivencias on this phone ----
 async function home(){ stop(true); cur=null; $('back').hidden=true; $('title').textContent='נגן ויונסיה'; $('pane').hidden=true;
   const L=(await allViv()).sort((a,b)=>String(b.added).localeCompare(String(a.added)));
-  $('main').innerHTML=`<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" accept=".bmpv,application/octet-stream" hidden></label>
+  $('main').innerHTML=`<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" accept=".bmpv,application/octet-stream" multiple hidden></label>
    ${L.length?L.map(v=>`<div class="card viv" data-id="${v.id}"><div class="t"><b>${esc(v.doc.name||'ויונסיה')}</b><span class="small muted">${esc(v.doc.date||'')} · ${(v.doc.items||[]).length} שורות · ${Math.round(v.bytes/1048576)}MB</span></div><button class="del" data-del="${v.id}" aria-label="מחיקה">🗑</button></div>`).join(''):
-   `<div class="card"><b>איך מכניסים ויונסיה?</b><ol class="small" style="margin:6px 0 0;padding-inline-start:18px"><li>בנגן במחשב, במסך הויונסיה: <b>📱 לנגן בטלפון</b> - נשמר קובץ ‎.bmpv</li><li>שולחים את הקובץ לעצמך (למשל ב"הודעות שמורות" בטלגרם) ומורידים אותו בטלפון</li><li>כאן: <b>📂 פתח קובץ ויונסיה</b> ובוחרים אותו</li></ol><p class="small muted" style="margin:8px 0 0">הויונסיה והשירים נשמרים בטלפון בלבד, והנגן עובד גם בלי אינטרנט.</p></div>`}`;
-  $('fi').onchange=e=>{ const f=e.target.files?.[0]; if(f) importFile(f).catch(er=>toast('הקריאה נכשלה: '+er.message)); };
+   `<div class="card"><b>איך מכניסים ויונסיה?</b><ol class="small" style="margin:6px 0 0;padding-inline-start:18px"><li>בנגן במחשב, במסך הויונסיה: <b>📱 לנגן בטלפון</b> - נשמר קובץ ‎.bmpv</li><li>בוחרים "📨 שלח לטלגרם שלי" (או שולחים את הקובץ לעצמך)</li><li>בטלגרם: לחיצה ארוכה על הקובץ (ואם יש כמה חלקים - מסמנים את כולם) ← <b>שיתוף</b> ← <b>ויונסיה</b></li><li>או כאן: <b>📂 פתח קובץ ויונסיה</b> ובוחרים את הקובץ (או את כל החלקים)</li></ol><p class="small muted" style="margin:8px 0 0">הויונסיה והשירים נשמרים בטלפון בלבד, והנגן עובד גם בלי אינטרנט.</p></div>`}`;
+  $('fi').onchange=e=>{ const L=e.target.files; if(L?.length) importFiles(L).catch(er=>toast('הקריאה נכשלה: '+er.message)); };
   $('main').querySelectorAll('.viv').forEach(el=>el.onclick=e=>{ const d=e.target.closest('[data-del]'); const v=L.find(x=>x.id===el.dataset.id); if(d){ e.stopPropagation(); if(confirm(`למחוק את "${v.doc.name}" מהטלפון?`)) delViv(v).then(home); return; } openViv(v); }); }
 // ---- a vivencia ----
 let cur=null, pos=-1, url='', fading=false, wake=null;
@@ -145,7 +152,11 @@ let lastTap=0; $('pTime').addEventListener('click',async()=>{ const now=Date.now
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&!au.paused){ wake=null; keepAwake(); } });
 $('back').onclick=()=>{ if(!au.paused&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return; home(); };
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
-home();
+// files shared to the app from Telegram / the files app arrive through the service worker
+async function takeShared(){ if(!/[?&]share=1/.test(location.search)) return false; history.replaceState(null,'',location.pathname);
+  const files=await new Promise(res=>{ const r=indexedDB.open('bmpvshare',1); r.onupgradeneeded=()=>r.result.createObjectStore('f'); r.onsuccess=()=>{ const d=r.result, t=d.transaction('f','readwrite'), st=t.objectStore('f'), g=st.get('files'); g.onsuccess=()=>{ st.delete('files'); res(g.result||[]); }; g.onerror=()=>res([]); }; r.onerror=()=>res([]); });
+  if(!files.length){ toast('לא התקבל קובץ'); return false; } await home(); await importFiles(files); return true; }
+takeShared().then(ok=>{ if(!ok) home(); }).catch(()=>home());
 })();
 </script>
 </body>
