@@ -45,6 +45,18 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .hint{font-size:12px;color:var(--muted);text-align:center;margin-top:6px}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111827;color:#fff;padding:8px 14px;border-radius:10px;font-size:14px;z-index:20;max-width:90vw;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
+.tabs{position:sticky;top:calc(48px + env(safe-area-inset-top));z-index:4;display:flex;gap:6px;background:var(--bg);padding:8px 0 8px;margin:-12px 0 4px}
+.tabs button{flex:1;padding:10px 6px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-weight:700;font-size:15px}
+.tabs button.on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.inv{padding:12px 10px;border-bottom:1px solid var(--line)}.inv:last-child{border-bottom:0}
+.inv.cur{background:var(--pri2);border-radius:10px}
+.inv h3{margin:0 0 2px;font-size:16px;display:flex;gap:8px;align-items:center}.inv h3 .n{min-width:26px;height:26px;border-radius:50%;background:var(--pri2);color:var(--pri);display:grid;place-items:center;font-size:12px;flex:0 0 auto}
+.inv .s{font-size:13px;color:var(--muted)}.inv .c{white-space:pre-wrap;font-size:17px;line-height:1.6;margin-top:6px}.inv .c.none{font-size:13px;color:var(--muted);font-style:italic}
+.inv .pl{float:left;font-size:20px;width:40px;height:40px;border-radius:50%;background:var(--pri2);color:var(--pri)}
+.install{display:flex;gap:10px;align-items:center;background:var(--pri2);border:1px solid var(--pri);border-radius:14px;padding:10px 12px;margin-bottom:12px}
+.install b{flex:1}.install button{background:var(--pri);color:#fff;border-radius:10px;padding:8px 14px;font-weight:700}
+body.invtab .pane .cons{display:none}
+.pane[hidden]{display:none}
 .prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:8px}.prog i{display:block;height:100%;background:var(--pri);width:0}
 </style>
 </head>
@@ -97,25 +109,46 @@ async function importFile(file){
   await putViv({id,doc:H.doc||{},files:files.map(f=>({id:f.id,name:f.name,size:f.size})),bytes,added:new Date().toISOString(),edits:{}});
   toast('✓ הויונסיה נשמרה בטלפון'); home();
 }
+// ---- install: one tap (Chrome on Android offers it); on iPhone - instructions ----
+let instEvt=null; const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); instEvt=e; if(!cur) home(); });
+window.addEventListener('appinstalled',()=>{ instEvt=null; toast('✓ האפליקציה הותקנה - הסמל "ויונסיה" במסך הבית'); if(!cur) home(); });
+const NATIVE=location.host==='appassets.androidplatform.net', APK='https://github.com/zurdoron1/Biodanza-Player/releases/latest/download/Biodanza-Vivencia.apk';
+function installBox(){ if(NATIVE||standalone()) return ''; const android=/android/i.test(navigator.userAgent);
+  const apk=android?`<div class="install"><b class="small">📥 הדרך הפשוטה: <b>אפליקציה לאנדרואיד</b> - לחיצה על קובץ ויונסיה בטלגרם פותחת אותה ישר</b><button onclick="location.href='${APK}'">הורד</button></div>`:'';
+  return apk+installBox2(); }
+function installBox2(){ const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  if(instEvt) return `<div class="install"><b>📲 התקן את נגן הויונסיה בטלפון</b><button id="instBtn">התקן</button></div>`;
+  return `<div class="install"><b class="small">📲 להתקנה: ${ios?'בספארי ← כפתור השיתוף ⬆ ← <u>הוסף למסך הבית</u>':'בכרום ← ⋮ ← <u>התקן אפליקציה</u> (או "הוסף למסך הבית")'}</b></div>`; }
 // ---- home: the vivencias on this phone ----
 async function home(){ stop(true); cur=null; $('back').hidden=true; $('title').textContent='נגן ויונסיה'; $('pane').hidden=true;
   const L=(await allViv()).sort((a,b)=>String(b.added).localeCompare(String(a.added)));
-  $('main').innerHTML=`<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" multiple hidden></label>
-   <div class="small muted" style="margin:-6px 0 12px">לא מוצא את הקובץ? בטלגרם: לחיצה על ⋮ ליד הקובץ ← <b>שמור בהורדות</b>. אחר כך כאן: 📂 ← ☰ ← <b>הורדות</b> (Downloads) ← תיקיית <b>Telegram</b>.</div>
+  document.body.classList.remove('invtab');
+  $('main').innerHTML=`${installBox()}<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" multiple hidden></label>
+   ${NATIVE?'':'<div class="small muted" style="margin:-6px 0 12px">לא מוצא את הקובץ? בטלגרם: לחיצה על ⋮ ליד הקובץ ← <b>שמור בהורדות</b>. אחר כך כאן: 📂 ← ☰ ← <b>הורדות</b> (Downloads) ← תיקיית <b>Telegram</b>.</div>'}
    ${L.length?L.map(v=>`<div class="card viv" data-id="${v.id}"><div class="t"><b>${esc(v.doc.name||'ויונסיה')}</b><span class="small muted">${esc(v.doc.date||'')} · ${(v.doc.items||[]).length} שורות · ${Math.round(v.bytes/1048576)}MB</span></div><button class="del" data-del="${v.id}" aria-label="מחיקה">🗑</button></div>`).join(''):
    `<div class="card"><b>איך מכניסים ויונסיה?</b><ol class="small" style="margin:6px 0 0;padding-inline-start:18px"><li>בנגן במחשב, במסך הויונסיה: <b>📱 לנגן בטלפון</b> - נשמר קובץ ‎.bmpv</li><li>בוחרים "📨 שלח לטלגרם שלי" (או שולחים את הקובץ לעצמך)</li><li>בטלגרם: לחיצה ארוכה על הקובץ (ואם יש כמה חלקים - מסמנים את כולם) ← <b>שיתוף</b> ← <b>ויונסיה</b></li><li>או כאן: <b>📂 פתח קובץ ויונסיה</b> ובוחרים את הקובץ (או את כל החלקים)</li></ol><p class="small muted" style="margin:8px 0 0">הויונסיה והשירים נשמרים בטלפון בלבד, והנגן עובד גם בלי אינטרנט.</p></div>`}`;
+  const ib=$('instBtn'); if(ib) ib.onclick=async()=>{ if(!instEvt) return; instEvt.prompt(); try{ await instEvt.userChoice; }catch{} instEvt=null; home(); };
   $('fi').onchange=e=>{ const L=e.target.files; if(L?.length) importFiles(L).catch(er=>toast('הקריאה נכשלה: '+er.message)); };
   $('main').querySelectorAll('.viv').forEach(el=>el.onclick=e=>{ const d=e.target.closest('[data-del]'); const v=L.find(x=>x.id===el.dataset.id); if(d){ e.stopPropagation(); if(confirm(`למחוק את "${v.doc.name}" מהטלפון?`)) delViv(v).then(home); return; } openViv(v); }); }
 // ---- a vivencia ----
-let cur=null, pos=-1, url='', fading=false, wake=null;
+let cur=null, pos=-1, url='', fading=false, wake=null, tab='songs';
 const au=$('au');
 function itemOf(k){ const x=cur.doc.items[k]; const e=cur.edits?.[k]||{}; return {...x,...e}; }
 function endOf(x){ const d=au.duration||x.dur||0; return x.fadeAt>0?Math.min(x.fadeAt,d||x.fadeAt):d; }
-function openViv(v){ cur=v; pos=-1; $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
-function drawList(){ const d=cur.doc;
-  $('main').innerHTML=`${d.intro?`<div class="card"><b>✦ פתיחה</b><div class="intro small">${esc(d.intro)}</div></div>`:''}<div class="card" style="padding:4px">${d.items.map((x0,k)=>{ const x=itemOf(k); const len=x.fadeAt>0?x.fadeAt-(x.start||0):x.dur;
+function openViv(v){ cur=v; pos=-1; tab='songs'; $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
+function tabsHtml(){ return `<div class="tabs"><button data-tab="songs" class="${tab==='songs'?'on':''}">🎵 שירים</button><button data-tab="inv" class="${tab==='inv'?'on':''}">💬 הזמנות</button></div>`; }
+function wireTabs(){ $('main').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; drawList(); drawPane(); window.scrollTo(0,0); }); }
+function drawInv(){ const d=cur.doc; document.body.classList.add('invtab');
+  $('main').innerHTML=tabsHtml()+`${d.intro?`<div class="card"><b>✦ פתיחה</b><div class="intro" style="font-size:17px;line-height:1.6">${esc(d.intro)}</div></div>`:''}<div class="card" style="padding:4px">${d.items.map((x0,k)=>{ const x=itemOf(k); const c=[x.consigna,x.note?('📌 '+x.note):''].filter(Boolean).join('\n\n');
+    return `<div class="inv${k===pos?' cur':''}" data-k="${k}">${x.audio?`<button class="pl" data-play="${k}" aria-label="נגן">${k===pos&&!au.paused?'⏸':'▶'}</button>`:''}<h3><span class="n">${esc(x.n)}</span>${esc(x.label||'— ללא תרגיל —')}</h3><div class="s">${x.name?`🎵 ${esc(x.name)}${x.artist?' · '+esc(x.artist):''}`:'אין שיר'}</div><div class="c${c?'':' none'}">${c?esc(c):'אין הזמנה לשורה הזו'}</div></div>`; }).join('')}</div>`;
+  wireTabs();
+  $('main').querySelectorAll('[data-play]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const k=Number(b.dataset.play); if(k===pos&&au.src){ $('bPlay').click(); drawInv(); } else select(k,true); });
+  $('main').querySelectorAll('.inv').forEach(el=>el.onclick=()=>{ const k=Number(el.dataset.k); if(k!==pos) select(k,false); }); }
+function drawList(){ const d=cur.doc; if(tab==='inv') return drawInv(); document.body.classList.remove('invtab');
+  $('main').innerHTML=tabsHtml()+`${d.intro?`<div class="card"><b>✦ פתיחה</b><div class="intro small">${esc(d.intro)}</div></div>`:''}<div class="card" style="padding:4px">${d.items.map((x0,k)=>{ const x=itemOf(k); const len=x.fadeAt>0?x.fadeAt-(x.start||0):x.dur;
     return `<div class="line${k===pos?' cur':''}${x.optional?' opt':''}${x.name&&!x.audio?' nos':''}" data-k="${k}"><span class="n">${esc(x.n)}</span><div class="t"><b>${esc(x.label||'— ללא תרגיל —')}</b><span>${x.name?`🎵 ${esc(x.name)}${x.artist?' · '+esc(x.artist):''}${!x.audio?' · אין קובץ':''}`:'אין שיר'}</span></div><span class="d">${len?fmt(len):''}${x.linkNext?' 🔗':''}</span></div>`; }).join('')}</div>`;
-  $('main').querySelectorAll('.line').forEach(el=>el.onclick=()=>select(Number(el.dataset.k),true)); }
+  wireTabs(); $('main').querySelectorAll('.line').forEach(el=>el.onclick=()=>select(Number(el.dataset.k),true)); }
 function drawPane(){ const x=pos>=0?itemOf(pos):null;
   $('pEx').textContent=x?`${x.n} · ${x.label||'— ללא תרגיל —'}`:'בחר שורה כדי לנגן'; $('pSong').textContent=x?(x.name?`${x.name}${x.artist?' · '+x.artist:''}`:'אין שיר'):'';
   $('pCons').textContent=x?[x.consigna,x.note?('📌 '+x.note):''].filter(Boolean).join('\n\n'):''; tick();
@@ -125,8 +158,8 @@ async function select(k,play){ stop(true); pos=k; drawList(); drawPane(); const 
   if(url) URL.revokeObjectURL(url); url=URL.createObjectURL(blob); au.src=url; au.volume=1;
   await new Promise(r=>{ au.onloadedmetadata=r; setTimeout(r,3000); }); try{ au.currentTime=x.start||0; }catch{}
   if(play) playNow(); else tick();
-  document.querySelector('.line.cur')?.scrollIntoView({block:'nearest',behavior:'smooth'}); }
-function playNow(){ au.play().then(()=>{ $('bPlay').textContent='⏸'; keepAwake(); }).catch(()=>toast('לחץ ▶ כדי לנגן')); }
+  if(tab==='inv') drawInv(); document.querySelector('.line.cur,.inv.cur')?.scrollIntoView({block:'nearest',behavior:'smooth'}); }
+function playNow(){ au.play().then(()=>{ $('bPlay').textContent='⏸'; keepAwake(); if(tab==='inv') document.querySelectorAll('.inv .pl').forEach(b=>b.textContent=Number(b.dataset.play)===pos?'⏸':'▶'); }).catch(()=>toast('לחץ ▶ כדי לנגן')); }
 async function keepAwake(){ try{ if(!wake&&navigator.wakeLock) wake=await navigator.wakeLock.request('screen'); }catch{} }
 function relWake(){ try{ wake?.release(); }catch{} wake=null; }
 function stop(now){ fading=false; if(now){ au.pause(); au.volume=1; } $('bPlay').textContent='▶'; relWake(); }
@@ -152,7 +185,11 @@ let lastTap=0; $('pTime').addEventListener('click',async()=>{ const now=Date.now
   cur.edits=cur.edits||{}; cur.edits[pos]={...(cur.edits[pos]||{}),fadeAt:sec>=20?(x.start||0)+sec:0}; await putViv(cur); drawList(); tick(); toast(sec>=20?`✂ ינוגן ${fmt(sec)}`:'▶ ינוגן כל השיר'); });
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&!au.paused){ wake=null; keepAwake(); } });
 $('back').onclick=()=>{ if(!au.paused&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return; home(); };
-if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(!NATIVE&&'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+// inside the Android app: files tapped / shared in Telegram arrive from the app
+window.__toast=toast;
+window.__back=()=>{ if(!cur) return false; if(!au.paused&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return true; home(); return true; };
+window.__nativeIncoming=async list=>{ try{ toast('⏳ פותח את הויונסיה…'); const files=[]; for(const x of list||[]){ const b=await (await fetch(x.url)).blob(); files.push(new File([b],x.name||'vivencia.bmpv',{type:'application/octet-stream'})); } if(cur) await home(); await importFiles(files); }catch(e){ toast('הקובץ לא נפתח: '+(e?.message||e)); } };
 // files shared to the app from Telegram / the files app arrive through the service worker
 async function takeShared(){ if(!/[?&]share=1/.test(location.search)) return false; history.replaceState(null,'',location.pathname);
   const files=await new Promise(res=>{ const r=indexedDB.open('bmpvshare',1); r.onupgradeneeded=()=>r.result.createObjectStore('f'); r.onsuccess=()=>{ const d=r.result, t=d.transaction('f','readwrite'), st=t.objectStore('f'), g=st.get('files'); g.onsuccess=()=>{ st.delete('files'); res(g.result||[]); }; g.onerror=()=>res([]); }; r.onerror=()=>res([]); });
