@@ -100,7 +100,8 @@ async function importFile(file){
 // ---- home: the vivencias on this phone ----
 async function home(){ stop(true); cur=null; $('back').hidden=true; $('title').textContent='נגן ויונסיה'; $('pane').hidden=true;
   const L=(await allViv()).sort((a,b)=>String(b.added).localeCompare(String(a.added)));
-  $('main').innerHTML=`<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" accept=".bmpv,application/octet-stream" multiple hidden></label>
+  $('main').innerHTML=`<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" multiple hidden></label>
+   <div class="small muted" style="margin:-6px 0 12px">לא מוצא את הקובץ? בטלגרם: לחיצה על ⋮ ליד הקובץ ← <b>שמור בהורדות</b>. אחר כך כאן: 📂 ← ☰ ← <b>הורדות</b> (Downloads) ← תיקיית <b>Telegram</b>.</div>
    ${L.length?L.map(v=>`<div class="card viv" data-id="${v.id}"><div class="t"><b>${esc(v.doc.name||'ויונסיה')}</b><span class="small muted">${esc(v.doc.date||'')} · ${(v.doc.items||[]).length} שורות · ${Math.round(v.bytes/1048576)}MB</span></div><button class="del" data-del="${v.id}" aria-label="מחיקה">🗑</button></div>`).join(''):
    `<div class="card"><b>איך מכניסים ויונסיה?</b><ol class="small" style="margin:6px 0 0;padding-inline-start:18px"><li>בנגן במחשב, במסך הויונסיה: <b>📱 לנגן בטלפון</b> - נשמר קובץ ‎.bmpv</li><li>בוחרים "📨 שלח לטלגרם שלי" (או שולחים את הקובץ לעצמך)</li><li>בטלגרם: לחיצה ארוכה על הקובץ (ואם יש כמה חלקים - מסמנים את כולם) ← <b>שיתוף</b> ← <b>ויונסיה</b></li><li>או כאן: <b>📂 פתח קובץ ויונסיה</b> ובוחרים את הקובץ (או את כל החלקים)</li></ol><p class="small muted" style="margin:8px 0 0">הויונסיה והשירים נשמרים בטלפון בלבד, והנגן עובד גם בלי אינטרנט.</p></div>`}`;
   $('fi').onchange=e=>{ const L=e.target.files; if(L?.length) importFiles(L).catch(er=>toast('הקריאה נכשלה: '+er.message)); };
