@@ -1,0 +1,18 @@
+plugins { id 'com.android.application' }
+android {
+  namespace 'net.biodanza.vivencia'
+  compileSdk 34
+  defaultConfig {
+    applicationId 'net.biodanza.vivencia'
+    minSdk 24
+    targetSdk 34
+    versionCode (System.getenv('GITHUB_RUN_NUMBER') ? System.getenv('GITHUB_RUN_NUMBER').toInteger() : 1)
+    versionName "1." + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
+  }
+  signingConfigs {
+    rel { storeFile file('bmpv.jks'); storePassword 'bmpv-vivencia'; keyAlias 'bmpv'; keyPassword 'bmpv-vivencia' }
+  }
+  buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
+  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.11.0' }
