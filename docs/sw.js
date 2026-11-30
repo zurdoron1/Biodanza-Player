@@ -1,5 +1,5 @@
 // the player works without internet: its own files are kept on the phone
-const C='bmpv-v5', FILES=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'];
+const C='bmpv-v6', FILES=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{ e.waitUntil(caches.open(C).then(c=>c.addAll(FILES)).then(()=>self.skipWaiting())); });
 self.addEventListener('activate',e=>{ e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==C).map(k=>caches.delete(k)))).then(()=>self.clients.claim())); });
 // a file shared to the app (Telegram → שיתוף → ויונסיה): kept for the page, which then opens and imports it

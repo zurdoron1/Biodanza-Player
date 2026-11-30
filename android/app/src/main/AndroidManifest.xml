@@ -7,6 +7,15 @@
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
+      <!-- a vivencia file sent by the desktop player has its own type: a tap in Telegram opens this app directly -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="content"/>
+        <data android:scheme="file"/>
+        <data android:mimeType="application/vnd.biodanza.vivencia"/>
+      </intent-filter>
       <!-- tapping a vivencia file (Telegram, Files, Downloads): Telegram marks it as a generic file -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
