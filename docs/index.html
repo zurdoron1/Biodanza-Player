@@ -84,7 +84,7 @@ const req=r=>new Promise((res,rej)=>{ r.onsuccess=()=>res(r.result); r.onerror=(
 const allViv=()=>tx('viv','readonly',t=>req(t.objectStore('viv').getAll()));
 const putViv=v=>tx('viv','readwrite',t=>{ t.objectStore('viv').put(v); });
 const getAudio=k=>tx('audio','readonly',t=>req(t.objectStore('audio').get(k)));
-async function delViv(v){ await tx(['viv','audio'],'readwrite',t=>{ t.objectStore('viv').delete(v.id); for(const f of (v.files||[])) t.objectStore('audio').delete(v.id+'/'+f.id); }); }
+async function delViv(v){ if(getLast()?.id===v.id){ try{ localStorage.removeItem('bmpvLast'); }catch{} } await tx(['viv','audio'],'readwrite',t=>{ t.objectStore('viv').delete(v.id); for(const f of (v.files||[])) t.objectStore('audio').delete(v.id+'/'+f.id); }); }
 // ---- reading the .bmpv file made by the player on the computer ----
 // several files: the parts of one vivencia (name.part1of3.bmpv …) are joined back in order
 async function importFiles(list){ list=[...(list||[])]; if(!list.length) return;
@@ -118,8 +118,14 @@ async function importFile(file){
     box.querySelector('i').style.width=Math.round((k+1)/files.length*100)+'%'; }
   const bytes=files.reduce((a,f)=>a+f.size,0);
   await putViv({id,doc:H.doc||{},files:files.map(f=>({id:f.id,name:f.name,size:f.size})),bytes,added:new Date().toISOString(),edits:{}});
-  toast('✓ הויונסיה נשמרה בטלפון'); home();
+  toast('✓ הויונסיה נשמרה בטלפון'); setLast(id,-1);
+  const v=(await allViv()).find(x=>x.id===id); if(v) openViv(v); else home(); // straight into the new vivencia
 }
+/* the last vivencia played (and its line) opens by itself the next time the app starts - as long as it is still saved in the phone */
+function setLast(id,k){ try{ localStorage.setItem('bmpvLast',JSON.stringify({id,pos:k})); }catch{} }
+function getLast(){ try{ return JSON.parse(localStorage.getItem('bmpvLast')||'null'); }catch{ return null; } }
+async function openLast(){ const L=getLast(); if(!L?.id) return false; const v=(await allViv()).find(x=>x.id===L.id); if(!v){ try{ localStorage.removeItem('bmpvLast'); }catch{} return false; }
+  openViv(v); if(L.pos>=0&&L.pos<(v.doc.items||[]).length){ await select(L.pos,false); document.querySelector('.line.cur,.inv.cur')?.scrollIntoView({block:'center'}); } toast('↩ הויונסיה האחרונה'); return true; }
 // ---- install: one tap (Chrome on Android offers it); on iPhone - instructions ----
 let instEvt=null; const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); instEvt=e; if(!cur) home(); });
@@ -147,7 +153,7 @@ let cur=null, pos=-1, url='', fading=false, wake=null, tab='songs';
 const au=$('au');
 function itemOf(k){ const x=cur.doc.items[k]; const e=cur.edits?.[k]||{}; return {...x,...e}; }
 function endOf(x){ const d=au.duration||x.dur||0; return x.fadeAt>0?Math.min(x.fadeAt,d||x.fadeAt):d; }
-function openViv(v){ cur=v; pos=-1; tab='songs'; $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
+function openViv(v){ cur=v; pos=-1; tab='songs'; setLast(v.id,-1); $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
 function tabsHtml(){ return `<div class="tabs"><button data-tab="songs" class="${tab==='songs'?'on':''}">🎵 שירים</button><button data-tab="inv" class="${tab==='inv'?'on':''}">💬 הזמנות</button></div>`; }
 function wireTabs(){ $('main').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; drawList(); drawPane(); window.scrollTo(0,0); }); }
 function drawInv(){ const d=cur.doc; document.body.classList.add('invtab');
@@ -164,7 +170,7 @@ function drawPane(){ const x=pos>=0?itemOf(pos):null;
   $('pEx').textContent=x?`${x.n} · ${x.label||'— ללא תרגיל —'}`:'בחר שורה כדי לנגן'; $('pSong').textContent=x?(x.name?`${x.name}${x.artist?' · '+x.artist:''}`:'אין שיר'):'';
   $('pCons').textContent=x?[x.consigna,x.note?('📌 '+x.note):''].filter(Boolean).join('\n\n'):''; tick();
   requestAnimationFrame(()=>{ $('main').style.paddingBottom=($('pane').hidden?120:$('pane').offsetHeight+16)+'px'; }); }
-async function select(k,play){ stop(true); pos=k; drawList(); drawPane(); const x=itemOf(k); if(!x.audio){ return; }
+async function select(k,play){ stop(true); pos=k; if(cur) setLast(cur.id,k); drawList(); drawPane(); const x=itemOf(k); if(!x.audio){ return; }
   const blob=await getAudio(cur.id+'/'+x.audio); if(!blob){ toast('השיר לא נמצא בטלפון'); return; }
   if(url) URL.revokeObjectURL(url); url=URL.createObjectURL(blob); au.src=url; au.volume=1;
   await new Promise(r=>{ au.onloadedmetadata=r; setTimeout(r,3000); }); try{ au.currentTime=x.start||0; }catch{}
@@ -205,7 +211,7 @@ window.__nativeIncoming=async list=>{ try{ toast('⏳ פותח את הויונס
 async function takeShared(){ if(!/[?&]share=1/.test(location.search)) return false; history.replaceState(null,'',location.pathname);
   const files=await new Promise(res=>{ const r=indexedDB.open('bmpvshare',1); r.onupgradeneeded=()=>r.result.createObjectStore('f'); r.onsuccess=()=>{ const d=r.result, t=d.transaction('f','readwrite'), st=t.objectStore('f'), g=st.get('files'); g.onsuccess=()=>{ st.delete('files'); res(g.result||[]); }; g.onerror=()=>res([]); }; r.onerror=()=>res([]); });
   if(!files.length){ toast('לא התקבל קובץ'); return false; } await home(); await importFiles(files); return true; }
-takeShared().then(ok=>{ if(!ok) home(); }).catch(()=>home());
+takeShared().then(async ok=>{ if(ok) return; if(!(await openLast().catch(()=>false))) home(); }).catch(()=>home());
 })();
 </script>
 </body>
