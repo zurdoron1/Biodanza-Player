@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a86f2"/><stop offset="1" stop-color="#1d48ad"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="150" r="70" fill="#ffd27a" opacity=".55"/>
+  <g fill="#ffffff">
+    <!-- left wing: broad, raised, fingered primaries -->
+    <path d="M236 292
+             C210 250 172 205 120 168
+             C100 154 78 142 52 134
+             C66 146 76 156 84 166
+             C70 162 56 162 44 166
+             C60 174 72 182 82 192
+             C68 192 56 196 48 202
+             C66 206 80 212 92 220
+             C80 224 72 230 66 238
+             C96 240 124 248 150 262
+             C138 268 130 276 126 286
+             C160 282 196 288 228 304 Z"/>
+    <!-- right wing -->
+    <path d="M276 292
+             C302 250 340 205 392 168
+             C412 154 434 142 460 134
+             C446 146 436 156 428 166
+             C442 162 456 162 468 166
+             C452 174 440 182 430 192
+             C444 192 456 196 464 202
+             C446 206 432 212 420 220
+             C432 224 440 230 446 238
+             C416 240 388 248 362 262
+             C374 268 382 276 386 286
+             C352 282 316 288 284 304 Z"/>
+    <!-- body -->
+    <path d="M226 300 C226 276 286 276 286 300 C288 330 276 352 256 360 C236 352 224 330 226 300 Z"/>
+    <!-- long S-shaped neck -->
+    <path d="M246 288 C236 262 238 240 252 226 C264 214 266 202 258 192 L270 186 C282 200 280 220 266 234 C254 246 254 266 264 286 Z"/>
+    <!-- head, crest plume and dagger bill -->
+    <ellipse cx="266" cy="182" rx="15" ry="11"/>
+    <path d="M276 178 L338 172 L278 188 Z"/>
+    <path d="M254 176 C238 170 224 172 212 180 C226 178 238 180 252 186 Z"/>
+    <!-- tail -->
+    <path d="M246 352 L256 378 L266 352 Z"/>
+    <!-- legs and feet -->
+    <path d="M250 356 L246 432 L252 432 L256 356 Z"/>
+    <path d="M262 356 L270 432 L276 432 L268 356 Z"/>
+    <path d="M226 434 L262 430 L264 437 L228 440 Z"/>
+    <path d="M258 433 L300 430 L300 437 L260 440 Z"/>
+  </g>
+  <circle cx="268" cy="180" r="2.8" fill="#1d48ad"/>
+  <path d="M120 446 C196 432 316 432 392 446" stroke="#ffffff" stroke-opacity=".45" stroke-width="8" fill="none" stroke-linecap="round"/>
+</svg>
