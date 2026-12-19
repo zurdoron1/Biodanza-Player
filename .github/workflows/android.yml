@@ -23,15 +23,27 @@ jobs:
           mkdir -p android/app/src/main/assets/www
           cp -r docs/* android/app/src/main/assets/www/
           rm -f android/app/src/main/assets/www/sw.js
+      - name: Release key (from repository secrets)
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KP: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KP" ]; then echo "::error::Secrets ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD are not set (Settings → Secrets and variables → Actions)"; exit 1; fi
+          echo "$KS" | base64 -d > android/app/release.jks
       - name: Build
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -f android/app/release.jks
       - name: Rename
         run: cp android/app/build/outputs/apk/release/app-release.apk Biodanza-Vivencia.apk
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v${{ github.run_number }}
           name: אפליקציית ויונסיה לאנדרואיד ${{ github.run_number }}
-          body: "להתקנה בטלפון אנדרואיד: מורידים את Biodanza-Vivencia.apk ופותחים אותו."
+          body: "להתקנה בטלפון אנדרואיד: מורידים את Biodanza-Vivencia.apk ופותחים אותו. מדצמבר 2026 האפליקציה חתומה במפתח חדש: אם מותקנת גרסה ישנה יותר, מסירים אותה קודם (הויונסיות שבטלפון יימחקו, ואחר כך מייבאים אותן שוב מהמחשב)."
           make_latest: true
           files: Biodanza-Vivencia.apk

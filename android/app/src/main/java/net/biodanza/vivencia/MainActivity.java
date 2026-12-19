@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
     web.setWebViewClient(new WebViewClient() {
       @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return loader.shouldInterceptRequest(r.getUrl()); }
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-        Uri u = r.getUrl(); if (HOST.contains(String.valueOf(u.getHost()))) return false;
+        Uri u = r.getUrl(); if ("appassets.androidplatform.net".equals(u.getHost())) return false; // exact host, not a substring
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {} return true; }
       @Override public void onPageFinished(WebView v, String url) { loaded = true; if (pending != null) { deliver(pending); pending = null; } }
     });

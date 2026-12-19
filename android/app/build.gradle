@@ -9,8 +9,15 @@ android {
     versionCode (System.getenv('GITHUB_RUN_NUMBER') ? System.getenv('GITHUB_RUN_NUMBER').toInteger() : 1)
     versionName "1." + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
   }
+  // the release key is never in the repository: the build reads it from GitHub Actions secrets
+  // (ANDROID_KEYSTORE_B64 -> decoded to release.jks by the workflow, ANDROID_KEYSTORE_PASSWORD)
   signingConfigs {
-    rel { storeFile file('bmpv.jks'); storePassword '***REMOVED***'; keyAlias 'bmpv'; keyPassword '***REMOVED***' }
+    rel {
+      storeFile file(System.getenv('ANDROID_KEYSTORE_FILE') ?: 'release.jks')
+      storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+      keyAlias System.getenv('ANDROID_KEY_ALIAS') ?: 'vivencia'
+      keyPassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+    }
   }
   buildTypes { release { minifyEnabled false; signingConfig signingConfigs.rel } }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
