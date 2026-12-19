@@ -1,0 +1,6 @@
+# never commit signing keys
+*.jks
+*.keystore
+*.p12
+*.pfx
+android/local.properties
