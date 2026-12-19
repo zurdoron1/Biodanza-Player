@@ -29,11 +29,15 @@ jobs:
           KP: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           if [ -z "$KS" ] || [ -z "$KP" ]; then echo "::error::Secrets ANDROID_KEYSTORE_B64 / ANDROID_KEYSTORE_PASSWORD are not set (Settings → Secrets and variables → Actions)"; exit 1; fi
-          echo "$KS" | base64 -d > android/app/release.jks
+          # spaces / line breaks that came with copy-paste are removed (the real values have none)
+          printf '%s' "$KS" | tr -d ' \r\n\t' | base64 -d > android/app/release.jks
+          P=$(printf '%s' "$KP" | tr -d ' \r\n\t\357\273\277')
+          echo "::add-mask::$P"
+          if ! keytool -list -keystore android/app/release.jks -storepass "$P" >/dev/null 2>&1; then
+            echo "::error::The keystore does not open with ANDROID_KEYSTORE_PASSWORD (password length ${#P}; key file $(stat -c%s android/app/release.jks) bytes). Paste the password secret again."; exit 1; fi
+          echo "ANDROID_KEYSTORE_PASSWORD=$P" >> "$GITHUB_ENV"
       - name: Build
         working-directory: android
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease
       - name: Remove the key from the runner
         if: always()
