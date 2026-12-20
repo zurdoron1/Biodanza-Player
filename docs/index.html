@@ -94,7 +94,7 @@ async function importFiles(list){ list=[...(list||[])]; if(!list.length) return;
   for(const f of whole) await importFile(f);
   /* parts may come one at a time (a tap on each part in Telegram): they wait in the phone until all have arrived */
   for(const [base,g] of groups){
-    for(let k=0;k<g.n;k++){ if(g.p[k]){ const c=new Blob([await g.p[k].arrayBuffer()]); await tx('parts','readwrite',t=>t.objectStore('parts').put({n:g.n,b:c},base+'#'+k)); } }
+    for(let k=0;k<g.n;k++){ if(g.p[k]){ const c=new Blob([await g.p[k].arrayBuffer()]); await tx('parts','readwrite',t=>t.objectStore('parts').put({n:g.n,b:c,at:Date.now()},base+'#'+k)); } }
     const saved=[]; for(let k=0;k<g.n;k++){ saved[k]=await new Promise(res=>tx('parts','readonly',t=>{ const q=t.objectStore('parts').get(base+'#'+k); q.onsuccess=()=>res(q.result||null); })); }
     const have=saved.filter(x=>x&&x.n===g.n).length;
     if(have<g.n){ const miss=[]; for(let k=0;k<g.n;k++) if(!saved[k]) miss.push(k+1); showWait(base,have,g.n,miss); continue; }
@@ -104,21 +104,49 @@ function showWait(base,have,n,miss){ toast(`✓ התקבל חלק ${have} מתו
   const box=document.createElement('div'); box.id='partWait'; box.className='card'; box.style.borderColor='var(--pri)';
   box.innerHTML=`<b>📥 "${esc(base)}" - התקבלו ${have} מתוך ${n} חלקים</b><div class="small" style="margin-top:6px;font-size:15px">חזור לטלגרם ולחץ על <b>חלק ${miss.join(', ')}</b>. כשכל החלקים יגיעו - הויונסיה תישמר לבד.</div>`;
   if(cur) home().then(()=>$('main').prepend(box)); else $('main').prepend(box); }
-async function importFile(file){
+// the same vivencia (name, date, lines and song files) - to notice a file imported a second time
+const sigOf=(doc,files)=>JSON.stringify([doc?.name||'',doc?.date||'',(doc?.items||[]).length,(files||[]).map(f=>[f.name,f.size])]);
+// the file is checked BEFORE anything is saved: a cut / damaged file says so in plain words and leaves nothing behind
+async function readHeader(file){
+  const BAD='הקובץ פגום או שלא הורד עד הסוף. הורד אותו שוב מטלגרם ונסה שוב.';
+  if(!file||file.size<9) return {err:'הקובץ ריק או קטוע. הורד אותו שוב ונסה שוב.'};
   const head=new Uint8Array(await file.slice(0,9).arrayBuffer());
-  if(String.fromCharCode(...head.slice(0,5))!=='BMPV1'){ toast('זה לא קובץ ויונסיה לטלפון (.bmpv)'); return; }
-  const hl=new DataView(head.buffer).getUint32(5,true), H=JSON.parse(new TextDecoder().decode(await file.slice(9,9+hl).arrayBuffer())), base=9+hl;
+  if(String.fromCharCode(...head.slice(0,5))!=='BMPV1') return {err:'זה לא קובץ ויונסיה לטלפון (.bmpv)'};
+  const hl=new DataView(head.buffer).getUint32(5,true);
+  if(!(hl>1&&hl<64*1048576&&9+hl<=file.size)) return {err:BAD};
+  let H; try{ H=JSON.parse(new TextDecoder().decode(await file.slice(9,9+hl).arrayBuffer())); }catch{ return {err:BAD}; }
+  const base=9+hl, files=Array.isArray(H?.files)?H.files:[];
+  if(!H||typeof H!=='object'||!H.doc||!Array.isArray(H.doc.items)) return {err:BAD};
+  for(const f of files){ const o=Number(f?.offset), z=Number(f?.size);
+    if(!f||!f.id||!Number.isFinite(o)||!Number.isFinite(z)||o<0||z<=0||base+o+z>file.size) return {err:'הקובץ קטוע - כנראה ההורדה לא הסתיימה. הורד אותו שוב מטלגרם ונסה שוב.'}; }
+  return {H,base,files};
+}
+async function importFile(file){
+  const R=await readHeader(file); if(R.err){ toast(R.err); return; }
+  const {H,base,files}=R;
+  // already on the phone? replace it (keeping the trims made on the phone) or keep the one that is there
+  const sig=sigOf(H.doc,files), same=(await allViv()).find(v=>(v.sig||sigOf(v.doc,v.files))===sig);
+  if(same){ if(!confirm(`"${H.doc.name||'הויונסיה'}" כבר שמורה בטלפון.\n\nאישור = להחליף אותה בקובץ החדש\nביטול = להשאיר את מה שיש`)){ openViv(same); toast('↩ הויונסיה שכבר בטלפון'); return; } }
   try{ await navigator.storage?.persist?.(); }catch{}
-  const id='v'+Date.now(), files=H.files||[];
+  const id='v'+Date.now();
   const box=document.createElement('div'); box.className='card'; box.innerHTML=`<b>⏳ שומר את הויונסיה בטלפון…</b><div class="prog"><i></i></div>`; $('main').prepend(box);
-  for(let k=0;k<files.length;k++){ const f=files[k]; const blob=file.slice(base+f.offset,base+f.offset+f.size,f.type||'audio/mpeg');
-    // copy to a real blob so the phone keeps it even after the downloaded file is gone
-    const copy=new Blob([await blob.arrayBuffer()],{type:f.type||'audio/mpeg'});
-    await tx('audio','readwrite',t=>{ t.objectStore('audio').put(copy,id+'/'+f.id); });
-    box.querySelector('i').style.width=Math.round((k+1)/files.length*100)+'%'; }
-  const bytes=files.reduce((a,f)=>a+f.size,0);
-  await putViv({id,doc:H.doc||{},files:files.map(f=>({id:f.id,name:f.name,size:f.size})),bytes,added:new Date().toISOString(),edits:{}});
-  toast('✓ הויונסיה נשמרה בטלפון'); setLast(id,-1);
+  try{
+    for(let k=0;k<files.length;k++){ const f=files[k]; const blob=file.slice(base+f.offset,base+f.offset+f.size,f.type||'audio/mpeg');
+      // copy to a real blob so the phone keeps it even after the downloaded file is gone
+      const copy=new Blob([await blob.arrayBuffer()],{type:f.type||'audio/mpeg'});
+      if(copy.size!==Number(f.size)) throw new Error('short');
+      await tx('audio','readwrite',t=>{ t.objectStore('audio').put(copy,id+'/'+f.id); });
+      box.querySelector('i').style.width=Math.round((k+1)/files.length*100)+'%'; }
+    const bytes=files.reduce((a,f)=>a+f.size,0);
+    await putViv({id,sig,doc:H.doc||{},files:files.map(f=>({id:f.id,name:f.name,size:f.size})),bytes,added:new Date().toISOString(),edits:same?.edits||{}});
+  }catch(e){
+    // nothing half-saved stays in the phone
+    try{ await tx('audio','readwrite',t=>{ for(const f of files) t.objectStore('audio').delete(id+'/'+f.id); }); }catch{}
+    box.remove();
+    const full=/quota/i.test(String(e?.name||e?.message||''));
+    toast(full?'אין מספיק מקום בטלפון לויונסיה הזו. מחק ויונסיה ישנה ונסה שוב.':'השמירה נכשלה - הקובץ פגום או קטוע. הורד אותו שוב ונסה שוב.'); return; }
+  if(same){ try{ await delViv(same); }catch{} }
+  toast(same?'✓ הויונסיה הוחלפה בגרסה החדשה':'✓ הויונסיה נשמרה בטלפון'); setLast(id,-1);
   const v=(await allViv()).find(x=>x.id===id); if(v) openViv(v); else home(); // straight into the new vivencia
 }
 /* the last vivencia played (and its line) opens by itself the next time the app starts - as long as it is still saved in the phone */
@@ -176,18 +204,33 @@ async function select(k,play){ stop(true); pos=k; if(cur) setLast(cur.id,k); dra
   await new Promise(r=>{ au.onloadedmetadata=r; setTimeout(r,3000); }); try{ au.currentTime=x.start||0; }catch{}
   if(play) playNow(); else tick();
   if(tab==='inv') drawInv(); document.querySelector('.line.cur,.inv.cur')?.scrollIntoView({block:'nearest',behavior:'smooth'}); }
-function playNow(){ au.play().then(()=>{ $('bPlay').textContent='⏸'; keepAwake(); if(tab==='inv') document.querySelectorAll('.inv .pl').forEach(b=>b.textContent=Number(b.dataset.play)===pos?'⏸':'▶'); }).catch(()=>toast('לחץ ▶ כדי לנגן')); }
+function playNow(){ au.play().then(()=>{ $('bPlay').textContent='⏸'; keepAwake(); msMeta(); msState(); if(tab==='inv') document.querySelectorAll('.inv .pl').forEach(b=>b.textContent=Number(b.dataset.play)===pos?'⏸':'▶'); }).catch(()=>toast('לחץ ▶ כדי לנגן')); }
 async function keepAwake(){ try{ if(!wake&&navigator.wakeLock) wake=await navigator.wakeLock.request('screen'); }catch{} }
 function relWake(){ try{ wake?.release(); }catch{} wake=null; }
-function stop(now){ fading=false; if(now){ au.pause(); au.volume=1; } $('bPlay').textContent='▶'; relWake(); }
-function fadeOut(sec=4){ if(au.paused||fading) return; fading=true; const v0=au.volume, t0=performance.now();
-  const step=()=>{ if(!fading) return; const p=(performance.now()-t0)/(sec*1000); if(p>=1){ au.pause(); au.volume=1; fading=false; $('bPlay').textContent='▶'; relWake(); afterEnd(); return; } au.volume=Math.max(0,v0*(1-p)); requestAnimationFrame(step); }; step(); }
+function stop(now){ fading=false; clearInterval(fadeIv); fadeStep=null; if(now){ au.pause(); au.volume=1; } $('bPlay').textContent='▶'; relWake(); }
+let fadeStep=null, fadeIv=0;
+function fadeOut(sec=4){ if(au.paused||fading) return; fading=true; const v0=au.volume, t0=Date.now();
+  // driven by a timer AND by the audio's own time updates: both keep running with the screen off (animation frames stop)
+  fadeStep=()=>{ if(!fading){ clearInterval(fadeIv); return; } const p=(Date.now()-t0)/(sec*1000);
+    if(p>=1){ clearInterval(fadeIv); fadeStep=null; au.pause(); au.volume=1; fading=false; $('bPlay').textContent='▶'; relWake(); msState(); afterEnd(); return; }
+    au.volume=Math.max(0,v0*(1-p)); };
+  clearInterval(fadeIv); fadeIv=setInterval(()=>fadeStep&&fadeStep(),50); fadeStep(); }
 function afterEnd(){ const x=itemOf(pos); const nk=pos+1<cur.doc.items.length?pos+1:-1; if(x.loop){ select(pos,true); return; } if(nk>=0) select(nk,!!x.linkNext); }
 function tick(){ const x=pos>=0?itemOf(pos):null; if(!x){ $('pTime').firstChild.textContent='0:00'; $('pBar').firstElementChild.style.width='0'; return; }
   const st=x.start||0, end=endOf(x)||x.dur||0, c=au.src?au.currentTime:st, left=Math.max(0,end-c), len=Math.max(1,end-st);
   $('pTime').firstChild.textContent=fmt(left); $('pBar').firstElementChild.style.width=Math.min(100,Math.max(0,(c-st)/len*100))+'%';
   if(!au.paused&&!fading&&end&&x.fadeAt>0&&c>=end-4) fadeOut(Math.max(1,end-c)); }
-au.addEventListener('timeupdate',tick);
+au.addEventListener('timeupdate',()=>{ if(fading&&fadeStep) fadeStep(); tick(); });
+// the song, its exercise and the vivencia on the lock screen, with play / pause / next / previous
+const MS=navigator.mediaSession;
+function msMeta(){ try{ if(!MS||!cur||pos<0) return; const x=itemOf(pos);
+  MS.metadata=new MediaMetadata({title:x.name||x.label||'ויונסיה',artist:[x.label,x.artist].filter(Boolean).join(' · '),album:cur.doc.name||'ויונסיה',artwork:[{src:'icon-192.png',sizes:'192x192',type:'image/png'},{src:'icon-512.png',sizes:'512x512',type:'image/png'}]}); }catch{} }
+function msState(){ try{ if(!MS) return; MS.playbackState=au.src?(au.paused?'paused':'playing'):'none';
+  const x=pos>=0&&cur?itemOf(pos):null; if(x&&au.duration&&isFinite(au.duration)&&MS.setPositionState) MS.setPositionState({duration:au.duration,position:Math.min(au.currentTime,au.duration),playbackRate:1}); }catch{} }
+try{ if(MS){ const on=(a,f)=>{ try{ MS.setActionHandler(a,f); }catch{} };
+  on('play',()=>$('bPlay').click()); on('pause',()=>{ if(!au.paused) $('bPlay').click(); });
+  on('nexttrack',()=>$('bNext').click()); on('previoustrack',()=>$('bPrev').click()); on('stop',()=>$('bStop').click()); } }catch{}
+au.addEventListener('pause',msState); au.addEventListener('loadedmetadata',()=>{ msMeta(); msState(); });
 au.addEventListener('ended',()=>{ $('bPlay').textContent='▶'; relWake(); afterEnd(); });
 $('bPlay').onclick=()=>{ if(!cur) return; if(pos<0){ select(0,true); return; } if(!au.src){ select(pos,true); return; } if(au.paused){ fading=false; au.volume=1; playNow(); } else { au.pause(); stop(false); } };
 $('bStop').onclick=()=>{ if(!au.paused) fadeOut(4); };
@@ -211,7 +254,19 @@ window.__nativeIncoming=async list=>{ try{ toast('⏳ פותח את הויונס
 async function takeShared(){ if(!/[?&]share=1/.test(location.search)) return false; history.replaceState(null,'',location.pathname);
   const files=await new Promise(res=>{ const r=indexedDB.open('bmpvshare',1); r.onupgradeneeded=()=>r.result.createObjectStore('f'); r.onsuccess=()=>{ const d=r.result, t=d.transaction('f','readwrite'), st=t.objectStore('f'), g=st.get('files'); g.onsuccess=()=>{ st.delete('files'); res(g.result||[]); }; g.onerror=()=>res([]); }; r.onerror=()=>res([]); });
   if(!files.length){ toast('לא התקבל קובץ'); return false; } await home(); await importFiles(files); return true; }
-takeShared().then(async ok=>{ if(ok) return; if(!(await openLast().catch(()=>false))) home(); }).catch(()=>home());
+async function cleanup(){ try{
+  const ids=new Set((await allViv()).map(v=>v.id));
+  const keys=await tx('audio','readonly',t=>req(t.objectStore('audio').getAllKeys()));
+  const orphan=keys.filter(k=>{ const id=String(k).split('/')[0]; return /^v\d+$/.test(id)&&!ids.has(id)&&Date.now()-Number(id.slice(1))>10*60*1000; });
+  if(orphan.length) await tx('audio','readwrite',t=>{ for(const k of orphan) t.objectStore('audio').delete(k); });
+  const pk=await tx('parts','readonly',t=>req(t.objectStore('parts').getAllKeys())); let oldParts=0;
+  for(const k of pk){ const r=await tx('parts','readonly',t=>req(t.objectStore('parts').get(k))); if(!r) continue;
+    if(!r.at){ r.at=Date.now(); await tx('parts','readwrite',t=>{ t.objectStore('parts').put(r,k); }); }
+    else if(Date.now()-r.at>7*86400000){ await tx('parts','readwrite',t=>{ t.objectStore('parts').delete(k); }); oldParts++; } }
+  return {orphan:orphan.length,oldParts};
+ }catch(e){ return {error:String(e?.message||e)}; } }
+window.__cleanup=cleanup;
+cleanup().then(()=>takeShared()).then(async ok=>{ if(ok) return; if(!(await openLast().catch(()=>false))) home(); }).catch(()=>home());
 })();
 </script>
 </body>
