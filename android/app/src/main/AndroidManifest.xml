@@ -36,6 +36,27 @@
         <data android:pathPattern=".*\\..*\\.bmpv"/>
         <data android:pathPattern=".*\\..*\\..*\\.bmpv"/>
       </intent-filter>
+      <!-- Samsung "My Files" and other file managers send a file of an unknown kind WITHOUT any type:
+           a filter that names a type never matches that - this one (no type) does, by the file's name -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <category android:name="android.intent.category.BROWSABLE"/>
+        <data android:scheme="content"/>
+        <data android:scheme="file"/>
+        <data android:host="*"/>
+        <data android:pathPattern=".*\\.bmpv"/>
+        <data android:pathPattern=".*\\..*\\.bmpv"/>
+        <data android:pathPattern=".*\\..*\\..*\\.bmpv"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\.bmpv"/>
+        <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.bmpv"/>
+      </intent-filter>
+      <!-- a file without a type whose path does not show its name (content://…/document/1234) -->
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:scheme="content"/>
+      </intent-filter>
       <!-- "share" from Telegram / Files: one file or all the parts together -->
       <intent-filter>
         <action android:name="android.intent.action.SEND"/>
