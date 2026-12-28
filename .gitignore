@@ -4,3 +4,6 @@
 *.p12
 *.pfx
 android/local.properties
+
+# tests
+tests/node_modules/

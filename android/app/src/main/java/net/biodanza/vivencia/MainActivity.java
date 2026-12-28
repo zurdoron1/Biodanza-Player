@@ -16,6 +16,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import androidx.webkit.WebViewAssetLoader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -23,6 +24,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -32,7 +36,9 @@ public class MainActivity extends Activity {
   private static final String HOST = "https://appassets.androidplatform.net";
   private WebView web;
   private boolean loaded = false;
-  private String pending = null;
+  private final List<String> pending = new ArrayList<>(); // what waits for the page to load, in order (UI thread only)
+  private static final ExecutorService copier = Executors.newSingleThreadExecutor(); // shares are copied one after the other
+  private static final AtomicLong shareNo = new AtomicLong(System.currentTimeMillis()); // every share has a folder of its own
   private ValueCallback<Uri[]> chooserCb;
   private static final int PICK = 41;
 
@@ -43,7 +49,9 @@ public class MainActivity extends Activity {
     final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
       .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
       .addPathHandler("/incoming/", path -> {
-        try { File f = new File(inbox, path); if (!f.getCanonicalPath().startsWith(inbox.getCanonicalPath())) return null;
+        try { File f = new File(inbox, path); if (!f.getCanonicalPath().startsWith(inbox.getCanonicalPath() + File.separator)) return null;
+          // the page has read all the files of this share: only its own folder is deleted
+          if ("done".equals(f.getName())) { wipe(f.getParentFile()); return new WebResourceResponse("text/plain", null, new ByteArrayInputStream(new byte[0])); }
           return new WebResourceResponse("application/octet-stream", null, new FileInputStream(f)); } catch (Exception e) { return null; } })
       .build();
     web = new WebView(this);
@@ -55,7 +63,7 @@ public class MainActivity extends Activity {
       @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
         Uri u = r.getUrl(); if ("appassets.androidplatform.net".equals(u.getHost())) return false; // exact host, not a substring
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception e) {} return true; }
-      @Override public void onPageFinished(WebView v, String url) { loaded = true; if (pending != null) { deliver(pending); pending = null; } }
+      @Override public void onPageFinished(WebView v, String url) { loaded = true; for (String js : pending) v.evaluateJavascript(js, null); pending.clear(); }
     });
     web.setWebChromeClient(new WebChromeClient() {
       @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
@@ -64,6 +72,7 @@ public class MainActivity extends Activity {
         try { startActivityForResult(i, PICK); } catch (Exception e) { chooserCb = null; return false; } return true; }
     });
     setContentView(web);
+    if (b == null) copier.execute(() -> { File[] old = inbox.listFiles(); if (old != null) for (File f : old) wipe(f); }); // left from an earlier run
     web.loadUrl(HOST + "/assets/www/index.html");
     handle(getIntent());
   }
@@ -97,27 +106,33 @@ public class MainActivity extends Activity {
     if (uris.isEmpty() && it.getClipData() != null && !Intent.ACTION_MAIN.equals(a)) { ClipData c = it.getClipData(); for (int k = 0; k < c.getItemCount(); k++) if (c.getItemAt(k).getUri() != null) uris.add(c.getItemAt(k).getUri()); }
     if (uris.isEmpty()) return;
     it.setAction(Intent.ACTION_MAIN); it.setData(null);
-    new Thread(() -> {
+    copier.execute(() -> {
+      String id = "s" + shareNo.incrementAndGet();
+      File dir = new File(new File(getCacheDir(), "incoming"), id);
       try {
-        File inbox = new File(getCacheDir(), "incoming"); inbox.mkdirs();
-        File[] old = inbox.listFiles(); if (old != null) for (File f : old) f.delete();
+        dir.mkdirs();
         JSONArray arr = new JSONArray(); int n = 0;
         for (Uri u : uris) {
           String name = nameOf(u); String safe = (n++) + "_" + name.replaceAll("[^\\p{L}\\p{N}._ -]", "_");
-          try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(new File(inbox, safe))) {
+          try (InputStream in = getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(new File(dir, safe))) {
             byte[] buf = new byte[1 << 16]; int r; while ((r = in.read(buf)) > 0) o.write(buf, 0, r); }
-          JSONObject j = new JSONObject(); j.put("url", HOST + "/incoming/" + Uri.encode(safe)); j.put("name", name); arr.put(j);
+          JSONObject j = new JSONObject(); j.put("url", HOST + "/incoming/" + id + "/" + Uri.encode(safe)); j.put("name", name); arr.put(j);
         }
-        final String js = arr.toString();
-        runOnUiThread(() -> { if (loaded) deliver(js); else pending = js; });
+        toPage("window.__nativeIncoming&&window.__nativeIncoming(" + arr + "," + JSONObject.quote(HOST + "/incoming/" + id + "/done") + ")");
       } catch (Exception e) {
-        final String msg = JSONObject.quote("הקובץ לא נפתח: " + e.getMessage());
-        runOnUiThread(() -> web.evaluateJavascript("window.__toast&&window.__toast(" + msg + ")", null));
+        wipe(dir);
+        toPage("window.__toast&&window.__toast(" + JSONObject.quote("הקובץ לא נפתח: " + e.getMessage()) + ")");
       }
-    }).start();
+    });
   }
 
-  private void deliver(String js) { web.evaluateJavascript("window.__nativeIncoming&&window.__nativeIncoming(" + js + ")", null); }
+  private void toPage(final String js) { runOnUiThread(() -> { if (loaded) web.evaluateJavascript(js, null); else pending.add(js); }); }
+
+  private static void wipe(File f) {
+    if (f == null) return;
+    File[] in = f.listFiles(); if (in != null) for (File x : in) wipe(x);
+    f.delete();
+  }
 
   private String nameOf(Uri u) {
     String n = null;

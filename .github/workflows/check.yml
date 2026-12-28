@@ -1,0 +1,37 @@
+name: Check (no release)
+# every branch except main: the app is compiled and the player's tests run. Nothing is signed, published or released.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ['docs/**', 'android/**', 'tests/**', '.github/workflows/check.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: '17' }
+      - name: Gradle
+        run: |
+          curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/g.zip -d /tmp && echo "/tmp/gradle-8.7/bin" >> $GITHUB_PATH
+          echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+      - name: Bundle the phone player into the app
+        run: |
+          mkdir -p android/app/src/main/assets/www
+          cp -r docs/* android/app/src/main/assets/www/
+          rm -f android/app/src/main/assets/www/sw.js
+      - name: Compile (debug, not published)
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+  player:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: '22' }
+      - name: Player tests in Chrome
+        working-directory: tests
+        run: npm install --no-audit --no-fund && npm test

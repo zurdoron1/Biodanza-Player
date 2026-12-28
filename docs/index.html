@@ -87,23 +87,33 @@ const getAudio=k=>tx('audio','readonly',t=>req(t.objectStore('audio').get(k)));
 async function delViv(v){ if(getLast()?.id===v.id){ try{ localStorage.removeItem('bmpvLast'); }catch{} } await tx(['viv','audio'],'readwrite',t=>{ t.objectStore('viv').delete(v.id); for(const f of (v.files||[])) t.objectStore('audio').delete(v.id+'/'+f.id); }); }
 // ---- reading the .bmpv file made by the player on the computer ----
 // several files: the parts of one vivencia (name.part1of3.bmpv …) are joined back in order
-async function importFiles(list){ list=[...(list||[])]; if(!list.length) return;
+// every way in (the file picker, the Android app, a share in the browser) goes through ONE queue: one import at a time, none runs over another
+let queue=Promise.resolve(); const enqueue=fn=>{ const p=queue.then(fn); queue=p.catch(()=>{}); return p; };
+const importFiles=list=>{ list=[...(list||[])]; return enqueue(()=>importNow(list)); };
+const PART_DAYS=7, partKeys=(base,n)=>Array.from({length:n},(_,k)=>base+'#'+k);
+const dropParts=(base,n)=>tx('parts','readwrite',t=>{ for(const k of partKeys(base,n)) t.objectStore('parts').delete(k); });
+async function importNow(list){ if(!list.length) return;
   const parts=list.map(f=>({f,m:String(f.name||'').match(/\.part(\d+)of(\d+)\.bmpv$/i)}));
   const whole=parts.filter(x=>!x.m).map(x=>x.f), groups=new Map();
   for(const x of parts.filter(x=>x.m)){ const base=x.f.name.replace(/\.part\d+of\d+\.bmpv$/i,''); const g=groups.get(base)||{n:+x.m[2],p:[]}; g.p[+x.m[1]-1]=x.f; groups.set(base,g); }
   for(const f of whole) await importFile(f);
   /* parts may come one at a time (a tap on each part in Telegram): they wait in the phone until all have arrived */
   for(const [base,g] of groups){
-    for(let k=0;k<g.n;k++){ if(g.p[k]){ const c=new Blob([await g.p[k].arrayBuffer()]); await tx('parts','readwrite',t=>t.objectStore('parts').put({n:g.n,b:c,at:Date.now()},base+'#'+k)); } }
-    const saved=[]; for(let k=0;k<g.n;k++){ saved[k]=await new Promise(res=>tx('parts','readonly',t=>{ const q=t.objectStore('parts').get(base+'#'+k); q.onsuccess=()=>res(q.result||null); })); }
-    const have=saved.filter(x=>x&&x.n===g.n).length;
-    if(have<g.n){ const miss=[]; for(let k=0;k<g.n;k++) if(!saved[k]) miss.push(k+1); showWait(base,have,g.n,miss); continue; }
-    await importFile(new Blob(saved.map(x=>x.b),{type:'application/octet-stream'}));
-    await tx('parts','readwrite',t=>{ for(let k=0;k<g.n;k++) t.objectStore('parts').delete(base+'#'+k); }); } }
-function showWait(base,have,n,miss){ toast(`✓ התקבל חלק ${have} מתוך ${n}`); const old=document.getElementById('partWait'); old?.remove();
-  const box=document.createElement('div'); box.id='partWait'; box.className='card'; box.style.borderColor='var(--pri)';
-  box.innerHTML=`<b>📥 "${esc(base)}" - התקבלו ${have} מתוך ${n} חלקים</b><div class="small" style="margin-top:6px;font-size:15px">חזור לטלגרם ולחץ על <b>חלק ${miss.join(', ')}</b>. כשכל החלקים יגיעו - הויונסיה תישמר לבד.</div>`;
-  if(cur) home().then(()=>$('main').prepend(box)); else $('main').prepend(box); }
+    for(let k=0;k<g.n;k++){ if(g.p[k]){ const c=new Blob([await g.p[k].arrayBuffer()]); await tx('parts','readwrite',t=>{ t.objectStore('parts').put({n:g.n,b:c,at:Date.now()},base+'#'+k); }); } }
+    await joinParts(base,g.n); } }
+async function joinParts(base,n){
+  const saved=await tx('parts','readonly',t=>Promise.all(partKeys(base,n).map(k=>req(t.objectStore('parts').get(k)))));
+  const have=saved.filter(x=>x&&x.n===n).length;
+  if(have<n) toast(`✓ התקבל חלק ${have} מתוך ${n}`);
+  // the parts are deleted only once the vivencia is in the phone: after a failure (no room) nothing has to be sent again
+  else if(await importFile(new Blob(saved.map(x=>x.b),{type:'application/octet-stream'}))){ await dropParts(base,n); return; }
+  if(!(cur&&playing())){ await home(); window.scrollTo(0,0); } }
+// the parts that wait in the phone - read from the storage each time, so the notice is there after a restart too
+async function waiting(){ const out=new Map();
+  await tx('parts','readonly',t=>{ const q=t.objectStore('parts').openCursor(); q.onsuccess=()=>{ const c=q.result; if(!c) return; const v=c.value, key=String(c.key), i=key.lastIndexOf('#');
+    if(!(v.at&&Date.now()-v.at>PART_DAYS*86400000)){ const base=key.slice(0,i), g=out.get(base)||{base,n:v.n,at:0,got:[]}; g.got.push([Number(key.slice(i+1)),v.n]); if((v.at||0)>=g.at){ g.at=v.at||0; g.n=v.n; } out.set(base,g); } c.continue(); }; });
+  return [...out.values()].map(g=>{ const got=new Set(g.got.filter(x=>x[1]===g.n).map(x=>x[0])); return {...g,have:got.size,miss:Array.from({length:g.n},(_,k)=>k).filter(k=>!got.has(k)).map(k=>k+1)}; }); }
+const waitHtml=W=>W.map((g,i)=>`<div class="card waitbox" style="border-color:var(--pri)"><b>📥 "${esc(g.base)}" - התקבלו ${g.have} מתוך ${g.n} חלקים</b><div class="small" style="margin-top:6px;font-size:15px">${g.miss.length?`חזור לטלגרם ולחץ על <b>חלק ${g.miss.join(', ')}</b>. כשכל החלקים יגיעו - הויונסיה תישמר לבד.`:'כל החלקים כאן, אבל הויונסיה עוד לא נשמרה. אם חסר מקום - מחק ויונסיה ישנה ולחץ "נסה שוב". אם הקובץ פגום - שלח שוב את החלקים.'}</div><div style="display:flex;gap:8px;margin-top:10px">${g.miss.length?'':`<button class="big" style="flex:1;padding:8px" data-retry="${i}">נסה שוב</button>`}<button class="del small" data-drop="${i}">🗑 מחק את החלקים</button></div></div>`).join('');
 // the same vivencia (name, date, lines and song files) - to notice a file imported a second time
 const sigOf=(doc,files)=>JSON.stringify([doc?.name||'',doc?.date||'',(doc?.items||[]).length,(files||[]).map(f=>[f.name,f.size])]);
 // the file is checked BEFORE anything is saved: a cut / damaged file says so in plain words and leaves nothing behind
@@ -122,13 +132,14 @@ async function readHeader(file){
   return {H,base,files};
 }
 async function importFile(file){
-  const R=await readHeader(file); if(R.err){ toast(R.err); return; }
+  // true = the vivencia is in the phone (saved now, or the one already there was kept)
+  const R=await readHeader(file); if(R.err){ toast(R.err); return false; }
   const {H,base,files}=R;
   // already on the phone? replace it (keeping the trims made on the phone) or keep the one that is there
   const sig=sigOf(H.doc,files), same=(await allViv()).find(v=>(v.sig||sigOf(v.doc,v.files))===sig);
-  if(same){ if(!confirm(`"${H.doc.name||'הויונסיה'}" כבר שמורה בטלפון.\n\nאישור = להחליף אותה בקובץ החדש\nביטול = להשאיר את מה שיש`)){ openViv(same); toast('↩ הויונסיה שכבר בטלפון'); return; } }
+  if(same){ if(!confirm(`"${H.doc.name||'הויונסיה'}" כבר שמורה בטלפון.\n\nאישור = להחליף אותה בקובץ החדש\nביטול = להשאיר את מה שיש`)){ openViv(same); toast('↩ הויונסיה שכבר בטלפון'); return true; } }
   try{ await navigator.storage?.persist?.(); }catch{}
-  const id='v'+Date.now();
+  const id='v'+Date.now()+'-'+Math.random().toString(36).slice(2,8); // the time (cleanup reads it) and a random tail: never the same twice
   const box=document.createElement('div'); box.className='card'; box.innerHTML=`<b>⏳ שומר את הויונסיה בטלפון…</b><div class="prog"><i></i></div>`; $('main').prepend(box);
   try{
     for(let k=0;k<files.length;k++){ const f=files[k]; const blob=file.slice(base+f.offset,base+f.offset+f.size,f.type||'audio/mpeg');
@@ -144,10 +155,12 @@ async function importFile(file){
     try{ await tx('audio','readwrite',t=>{ for(const f of files) t.objectStore('audio').delete(id+'/'+f.id); }); }catch{}
     box.remove();
     const full=/quota/i.test(String(e?.name||e?.message||''));
-    toast(full?'אין מספיק מקום בטלפון לויונסיה הזו. מחק ויונסיה ישנה ונסה שוב.':'השמירה נכשלה - הקובץ פגום או קטוע. הורד אותו שוב ונסה שוב.'); return; }
+    toast(full?'אין מספיק מקום בטלפון לויונסיה הזו. מחק ויונסיה ישנה ונסה שוב.':'השמירה נכשלה - הקובץ פגום או קטוע. הורד אותו שוב ונסה שוב.'); return false; }
   if(same){ try{ await delViv(same); }catch{} }
-  toast(same?'✓ הויונסיה הוחלפה בגרסה החדשה':'✓ הויונסיה נשמרה בטלפון'); setLast(id,-1);
-  const v=(await allViv()).find(x=>x.id===id); if(v) openViv(v); else home(); // straight into the new vivencia
+  toast(same?'✓ הויונסיה הוחלפה בגרסה החדשה':'✓ הויונסיה נשמרה בטלפון');
+  if(cur&&cur.id!==same?.id&&playing()) return true; // another vivencia was opened meanwhile and it plays: it is not interrupted
+  const v=(await allViv()).find(x=>x.id===id); if(v) openViv(v); else await home(); // straight into the new vivencia
+  return true;
 }
 /* the last vivencia played (and its line) opens by itself the next time the app starts - as long as it is still saved in the phone */
 function setLast(id,k){ try{ localStorage.setItem('bmpvLast',JSON.stringify({id,pos:k})); }catch{} }
@@ -166,29 +179,32 @@ function installBox2(){ const ios=/iphone|ipad|ipod/i.test(navigator.userAgent);
   if(instEvt) return `<div class="install"><b>📲 התקן את נגן הויונסיה בטלפון</b><button id="instBtn">התקן</button></div>`;
   return `<div class="install"><b class="small">📲 להתקנה: ${ios?'בספארי ← כפתור השיתוף ⬆ ← <u>הוסף למסך הבית</u>':'בכרום ← ⋮ ← <u>התקן אפליקציה</u> (או "הוסף למסך הבית")'}</b></div>`; }
 // ---- home: the vivencias on this phone ----
-async function home(){ stop(true); cur=null; $('back').hidden=true; $('title').textContent='נגן ויונסיה'; $('pane').hidden=true;
-  const L=(await allViv()).sort((a,b)=>String(b.added).localeCompare(String(a.added)));
+let view=0; // each screen change gets a number: a slower one that was overtaken does not draw over the newer
+async function home(){ const my=++view; unload(); cur=null; pos=-1; $('back').hidden=true; $('title').textContent='נגן ויונסיה'; $('pane').hidden=true;
+  const L=(await allViv()).sort((a,b)=>String(b.added).localeCompare(String(a.added))), W=await waiting().catch(()=>[]); if(my!==view) return;
   document.body.classList.remove('invtab');
-  $('main').innerHTML=`${installBox()}<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" multiple hidden></label>
+  $('main').innerHTML=`${waitHtml(W)}${installBox()}<label class="big" style="margin-bottom:12px">📂 פתח קובץ ויונסיה (.bmpv)<input type="file" id="fi" multiple hidden></label>
    ${NATIVE?'':'<div class="small muted" style="margin:-6px 0 12px">לא מוצא את הקובץ? בטלגרם: לחיצה על ⋮ ליד הקובץ ← <b>שמור בהורדות</b>. אחר כך כאן: 📂 ← ☰ ← <b>הורדות</b> (Downloads) ← תיקיית <b>Telegram</b>.</div>'}
    ${L.length?L.map(v=>`<div class="card viv" data-id="${v.id}"><div class="t"><b>${esc(v.doc.name||'ויונסיה')}</b><span class="small muted">${esc(v.doc.date||'')} · ${(v.doc.items||[]).length} שורות · ${Math.round(v.bytes/1048576)}MB</span></div><button class="del" data-del="${v.id}" aria-label="מחיקה">🗑</button></div>`).join(''):
    `<div class="card"><b>איך מכניסים ויונסיה?</b><ol class="small" style="margin:6px 0 0;padding-inline-start:18px"><li>בנגן במחשב, במסך הויונסיה: <b>📱 לנגן בטלפון</b> - נשמר קובץ ‎.bmpv</li><li>בוחרים "📨 שלח לטלגרם שלי" (או שולחים את הקובץ לעצמך)</li><li>בטלגרם: לחיצה ארוכה על הקובץ (ואם יש כמה חלקים - מסמנים את כולם) ← <b>שיתוף</b> ← <b>ויונסיה</b></li><li>או כאן: <b>📂 פתח קובץ ויונסיה</b> ובוחרים את הקובץ (או את כל החלקים)</li></ol><p class="small muted" style="margin:8px 0 0">הויונסיה והשירים נשמרים בטלפון בלבד, והנגן עובד גם בלי אינטרנט.</p></div>`}`;
   const ib=$('instBtn'); if(ib) ib.onclick=async()=>{ if(!instEvt) return; instEvt.prompt(); try{ await instEvt.userChoice; }catch{} instEvt=null; home(); };
   $('fi').onchange=e=>{ const L=e.target.files; if(L?.length) importFiles(L).catch(er=>toast('הקריאה נכשלה: '+er.message)); };
+  $('main').querySelectorAll('[data-retry]').forEach(b=>b.onclick=()=>{ const g=W[b.dataset.retry]; b.disabled=true; enqueue(()=>joinParts(g.base,g.n)).catch(er=>toast('הקריאה נכשלה: '+er.message)); });
+  $('main').querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>{ const g=W[b.dataset.drop]; if(confirm(`למחוק את החלקים של "${g.base}" שהתקבלו?`)) enqueue(()=>dropParts(g.base,g.n)).then(home); });
   $('main').querySelectorAll('.viv').forEach(el=>el.onclick=e=>{ const d=e.target.closest('[data-del]'); const v=L.find(x=>x.id===el.dataset.id); if(d){ e.stopPropagation(); if(confirm(`למחוק את "${v.doc.name}" מהטלפון?`)) delViv(v).then(home); return; } openViv(v); }); }
 // ---- a vivencia ----
 let cur=null, pos=-1, url='', fading=false, wake=null, tab='songs';
 const au=$('au');
 function itemOf(k){ const x=cur.doc.items[k]; const e=cur.edits?.[k]||{}; return {...x,...e}; }
 function endOf(x){ const d=au.duration||x.dur||0; return x.fadeAt>0?Math.min(x.fadeAt,d||x.fadeAt):d; }
-function openViv(v){ cur=v; pos=-1; tab='songs'; setLast(v.id,-1); $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
+function openViv(v){ view++; unload(); cur=v; pos=-1; tab='songs'; setLast(v.id,-1); $('back').hidden=false; $('title').textContent=v.doc.name||'ויונסיה'; drawList(); $('pane').hidden=false; drawPane(); }
 function tabsHtml(){ return `<div class="tabs"><button data-tab="songs" class="${tab==='songs'?'on':''}">🎵 שירים</button><button data-tab="inv" class="${tab==='inv'?'on':''}">💬 הזמנות</button></div>`; }
 function wireTabs(){ $('main').querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ tab=b.dataset.tab; drawList(); drawPane(); window.scrollTo(0,0); }); }
 function drawInv(){ const d=cur.doc; document.body.classList.add('invtab');
   $('main').innerHTML=tabsHtml()+`${d.intro?`<div class="card"><b>✦ פתיחה</b><div class="intro" style="font-size:17px;line-height:1.6">${esc(d.intro)}</div></div>`:''}<div class="card" style="padding:4px">${d.items.map((x0,k)=>{ const x=itemOf(k); const c=[x.consigna,x.note?('📌 '+x.note):''].filter(Boolean).join('\n\n');
-    return `<div class="inv${k===pos?' cur':''}" data-k="${k}">${x.audio?`<button class="pl" data-play="${k}" aria-label="נגן">${k===pos&&!au.paused?'⏸':'▶'}</button>`:''}<h3><span class="n">${esc(x.n)}</span>${esc(x.label||'— ללא תרגיל —')}</h3><div class="s">${x.name?`🎵 ${esc(x.name)}${x.artist?' · '+esc(x.artist):''}`:'אין שיר'}</div><div class="c${c?'':' none'}">${c?esc(c):'אין הזמנה לשורה הזו'}</div></div>`; }).join('')}</div>`;
+    return `<div class="inv${k===pos?' cur':''}" data-k="${k}">${x.audio?`<button class="pl" data-play="${k}" aria-label="נגן">${k===pos&&playing()?'⏸':'▶'}</button>`:''}<h3><span class="n">${esc(x.n)}</span>${esc(x.label||'— ללא תרגיל —')}</h3><div class="s">${x.name?`🎵 ${esc(x.name)}${x.artist?' · '+esc(x.artist):''}`:'אין שיר'}</div><div class="c${c?'':' none'}">${c?esc(c):'אין הזמנה לשורה הזו'}</div></div>`; }).join('')}</div>`;
   wireTabs();
-  $('main').querySelectorAll('[data-play]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const k=Number(b.dataset.play); if(k===pos&&au.src){ $('bPlay').click(); drawInv(); } else select(k,true); });
+  $('main').querySelectorAll('[data-play]').forEach(b=>b.onclick=e=>{ e.stopPropagation(); const k=Number(b.dataset.play); if(k===pos&&(au.src||loading)) $('bPlay').click(); else select(k,true); });
   $('main').querySelectorAll('.inv').forEach(el=>el.onclick=()=>{ const k=Number(el.dataset.k); if(k!==pos) select(k,false); }); }
 function drawList(){ const d=cur.doc; if(tab==='inv') return drawInv(); document.body.classList.remove('invtab');
   $('main').innerHTML=tabsHtml()+`${d.intro?`<div class="card"><b>✦ פתיחה</b><div class="intro small">${esc(d.intro)}</div></div>`:''}<div class="card" style="padding:4px">${d.items.map((x0,k)=>{ const x=itemOf(k); const len=x.fadeAt>0?x.fadeAt-(x.start||0):x.dur;
@@ -198,28 +214,37 @@ function drawPane(){ const x=pos>=0?itemOf(pos):null;
   $('pEx').textContent=x?`${x.n} · ${x.label||'— ללא תרגיל —'}`:'בחר שורה כדי לנגן'; $('pSong').textContent=x?(x.name?`${x.name}${x.artist?' · '+x.artist:''}`:'אין שיר'):'';
   $('pCons').textContent=x?[x.consigna,x.note?('📌 '+x.note):''].filter(Boolean).join('\n\n'):''; tick();
   requestAnimationFrame(()=>{ $('main').style.paddingBottom=($('pane').hidden?120:$('pane').offsetHeight+16)+'px'; }); }
-async function select(k,play){ stop(true); pos=k; if(cur) setLast(cur.id,k); drawList(); drawPane(); const x=itemOf(k); if(!x.audio){ return; }
-  const blob=await getAudio(cur.id+'/'+x.audio); if(!blob){ toast('השיר לא נמצא בטלפון'); return; }
+// a song takes a moment to load. Every choice of a line (and leaving the vivencia) gets a number, and a load that was overtaken stops there -
+// so only the marked line ever plays. want = play when it is ready; the play / pause button changes it meanwhile.
+let turn=0, loading=false, want=false; const playing=()=>loading?want:!au.paused;
+function showPlay(){ const p=playing(); $('bPlay').textContent=p?'⏸':'▶'; if(tab==='inv') document.querySelectorAll('.inv .pl').forEach(b=>b.textContent=p&&Number(b.dataset.play)===pos?'⏸':'▶'); }
+function unload(){ turn++; loading=want=false; stop(true); if(au.src){ au.removeAttribute('src'); au.load(); } if(url){ URL.revokeObjectURL(url); url=''; } try{ if(MS){ MS.metadata=null; MS.playbackState='none'; } }catch{} }
+function markLine(){ $('main').querySelectorAll('.line,.inv').forEach(el=>el.classList.toggle('cur',Number(el.dataset.k)===pos)); }
+const metaReady=()=>new Promise(r=>{ let t; const done=()=>{ clearTimeout(t); au.removeEventListener('loadedmetadata',done); au.removeEventListener('error',done); r(); }; t=setTimeout(done,3000); au.addEventListener('loadedmetadata',done); au.addEventListener('error',done); });
+async function select(k,play){ const my=++turn; loading=want=false; stop(true); pos=k; setLast(cur.id,k); markLine(); const x=itemOf(k);
+  if(!x.audio){ unload(); drawPane(); return; }
+  loading=true; want=!!play; showPlay(); drawPane();
+  const blob=await getAudio(cur.id+'/'+x.audio).catch(()=>null); if(my!==turn) return; if(!blob){ unload(); drawPane(); toast('השיר לא נמצא בטלפון'); return; }
   if(url) URL.revokeObjectURL(url); url=URL.createObjectURL(blob); au.src=url; au.volume=1;
-  await new Promise(r=>{ au.onloadedmetadata=r; setTimeout(r,3000); }); try{ au.currentTime=x.start||0; }catch{}
-  if(play) playNow(); else tick();
-  if(tab==='inv') drawInv(); document.querySelector('.line.cur,.inv.cur')?.scrollIntoView({block:'nearest',behavior:'smooth'}); }
-function playNow(){ au.play().then(()=>{ $('bPlay').textContent='⏸'; keepAwake(); msMeta(); msState(); if(tab==='inv') document.querySelectorAll('.inv .pl').forEach(b=>b.textContent=Number(b.dataset.play)===pos?'⏸':'▶'); }).catch(()=>toast('לחץ ▶ כדי לנגן')); }
-async function keepAwake(){ try{ if(!wake&&navigator.wakeLock) wake=await navigator.wakeLock.request('screen'); }catch{} }
+  await metaReady(); if(my!==turn) return; try{ au.currentTime=x.start||0; }catch{}
+  loading=false; if(want) playNow(); else { showPlay(); tick(); }
+  document.querySelector('.line.cur,.inv.cur')?.scrollIntoView({block:'nearest',behavior:'smooth'}); }
+function playNow(){ const my=turn; au.play().then(()=>{ if(my!==turn||au.paused) return; showPlay(); keepAwake(); msMeta(); msState(); }).catch(e=>{ if(my!==turn||e?.name==='AbortError') return; showPlay(); toast('לחץ ▶ כדי לנגן'); }); }
+async function keepAwake(){ try{ if(!wake&&navigator.wakeLock) wake=await navigator.wakeLock.request('screen'); if(au.paused) relWake(); }catch{} }
 function relWake(){ try{ wake?.release(); }catch{} wake=null; }
-function stop(now){ fading=false; clearInterval(fadeIv); fadeStep=null; if(now){ au.pause(); au.volume=1; } $('bPlay').textContent='▶'; relWake(); }
-let fadeStep=null, fadeIv=0;
-function fadeOut(sec=4){ if(au.paused||fading) return; fading=true; const v0=au.volume, t0=Date.now();
+function stop(now){ fading=byHand=false; clearInterval(fadeIv); fadeStep=null; if(now){ au.pause(); au.volume=1; } showPlay(); relWake(); }
+let fadeStep=null, fadeIv=0, byHand=false; // byHand: the user pressed stop - whatever comes after the fade stays silent
+function fadeOut(sec=4,hand=false){ if(au.paused) return; if(hand) byHand=true; if(fading) return; fading=true; const v0=au.volume, t0=Date.now();
   // driven by a timer AND by the audio's own time updates: both keep running with the screen off (animation frames stop)
   fadeStep=()=>{ if(!fading){ clearInterval(fadeIv); return; } const p=(Date.now()-t0)/(sec*1000);
-    if(p>=1){ clearInterval(fadeIv); fadeStep=null; au.pause(); au.volume=1; fading=false; $('bPlay').textContent='▶'; relWake(); msState(); afterEnd(); return; }
+    if(p>=1){ clearInterval(fadeIv); const hand=byHand; stop(true); msState(); afterEnd(hand); return; }
     au.volume=Math.max(0,v0*(1-p)); };
   clearInterval(fadeIv); fadeIv=setInterval(()=>fadeStep&&fadeStep(),50); fadeStep(); }
-function afterEnd(){ const x=itemOf(pos); const nk=pos+1<cur.doc.items.length?pos+1:-1; if(x.loop){ select(pos,true); return; } if(nk>=0) select(nk,!!x.linkNext); }
-function tick(){ const x=pos>=0?itemOf(pos):null; if(!x){ $('pTime').firstChild.textContent='0:00'; $('pBar').firstElementChild.style.width='0'; return; }
-  const st=x.start||0, end=endOf(x)||x.dur||0, c=au.src?au.currentTime:st, left=Math.max(0,end-c), len=Math.max(1,end-st);
+function afterEnd(hand){ if(!cur||pos<0) return; const x=itemOf(pos); const nk=pos+1<cur.doc.items.length?pos+1:-1; if(x.loop){ select(pos,!hand); return; } if(nk>=0) select(nk,!hand&&!!x.linkNext); }
+function tick(){ const x=cur&&pos>=0?itemOf(pos):null; if(!x){ $('pTime').firstChild.textContent='0:00'; $('pBar').firstElementChild.style.width='0'; return; }
+  const st=x.start||0, end=endOf(x)||x.dur||0, c=au.src&&!loading?au.currentTime:st, left=Math.max(0,end-c), len=Math.max(1,end-st);
   $('pTime').firstChild.textContent=fmt(left); $('pBar').firstElementChild.style.width=Math.min(100,Math.max(0,(c-st)/len*100))+'%';
-  if(!au.paused&&!fading&&end&&x.fadeAt>0&&c>=end-4) fadeOut(Math.max(1,end-c)); }
+  if(!loading&&!au.paused&&!fading&&end&&x.fadeAt>0&&c>=end-4) fadeOut(Math.max(1,end-c)); }
 au.addEventListener('timeupdate',()=>{ if(fading&&fadeStep) fadeStep(); tick(); });
 // the song, its exercise and the vivencia on the lock screen, with play / pause / next / previous
 const MS=navigator.mediaSession;
@@ -231,12 +256,12 @@ try{ if(MS){ const on=(a,f)=>{ try{ MS.setActionHandler(a,f); }catch{} };
   on('play',()=>$('bPlay').click()); on('pause',()=>{ if(!au.paused) $('bPlay').click(); });
   on('nexttrack',()=>$('bNext').click()); on('previoustrack',()=>$('bPrev').click()); on('stop',()=>$('bStop').click()); } }catch{}
 au.addEventListener('pause',msState); au.addEventListener('loadedmetadata',()=>{ msMeta(); msState(); });
-au.addEventListener('ended',()=>{ $('bPlay').textContent='▶'; relWake(); afterEnd(); });
-$('bPlay').onclick=()=>{ if(!cur) return; if(pos<0){ select(0,true); return; } if(!au.src){ select(pos,true); return; } if(au.paused){ fading=false; au.volume=1; playNow(); } else { au.pause(); stop(false); } };
-$('bStop').onclick=()=>{ if(!au.paused) fadeOut(4); };
-$('bNext').onclick=()=>{ if(cur&&pos+1<cur.doc.items.length) select(pos+1,!au.paused); };
-$('bPrev').onclick=()=>{ if(cur&&pos>0) select(pos-1,!au.paused); };
-$('pBar').onclick=e=>{ const x=pos>=0?itemOf(pos):null; if(!x||!au.src) return; const r=e.currentTarget.getBoundingClientRect(); const p=(r.right-e.clientX)/r.width; const st=x.start||0, end=endOf(x); au.currentTime=st+(end-st)*p; tick(); };
+au.addEventListener('ended',()=>{ if(loading||!au.ended) return; const hand=byHand; stop(false); afterEnd(hand); }); // (an end that arrives after another line was chosen is ignored)
+$('bPlay').onclick=()=>{ if(!cur) return; if(pos<0){ select(0,true); return; } if(loading){ want=!want; showPlay(); return; } if(!au.src){ select(pos,true); return; } if(au.paused){ stop(false); au.volume=1; playNow(); } else { au.pause(); stop(false); } };
+$('bStop').onclick=()=>{ if(loading){ want=false; showPlay(); return; } fadeOut(4,true); };
+$('bNext').onclick=()=>{ if(cur&&pos+1<cur.doc.items.length) select(pos+1,playing()); };
+$('bPrev').onclick=()=>{ if(cur&&pos>0) select(pos-1,playing()); };
+$('pBar').onclick=e=>{ const x=pos>=0?itemOf(pos):null; if(!x||!au.src||loading) return; const r=e.currentTarget.getBoundingClientRect(); const p=(r.right-e.clientX)/r.width; const st=x.start||0, end=endOf(x); au.currentTime=st+(end-st)*p; tick(); };
 // double tap on the time: how long this song should play
 let lastTap=0; $('pTime').addEventListener('click',async()=>{ const now=Date.now(); if(now-lastTap>400){ lastTap=now; return; } lastTap=0; if(!cur||pos<0) return;
   const x=itemOf(pos), curLen=x.fadeAt>0?x.fadeAt-(x.start||0):(au.duration||x.dur||0);
@@ -244,29 +269,32 @@ let lastTap=0; $('pTime').addEventListener('click',async()=>{ const now=Date.now
   let sec=0; const m=v.trim().match(/^(\d+)\s*[:.']\s*(\d{2})$/); if(m) sec=+m[1]*60+ +m[2]; else if(/^\d+([.,]\d+)?$/.test(v.trim())) sec=Math.round(parseFloat(v.replace(',','.'))*60);
   cur.edits=cur.edits||{}; cur.edits[pos]={...(cur.edits[pos]||{}),fadeAt:sec>=20?(x.start||0)+sec:0}; await putViv(cur); drawList(); tick(); toast(sec>=20?`✂ ינוגן ${fmt(sec)}`:'▶ ינוגן כל השיר'); });
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&!au.paused){ wake=null; keepAwake(); } });
-$('back').onclick=()=>{ if(!au.paused&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return; home(); };
+$('back').onclick=()=>{ if(playing()&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return; home(); };
 if(!NATIVE&&'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 // inside the Android app: files tapped / shared in Telegram arrive from the app
 window.__toast=toast;
-window.__back=()=>{ if(!cur) return false; if(!au.paused&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return true; home(); return true; };
-window.__nativeIncoming=async list=>{ try{ toast('⏳ פותח את הויונסיה…'); const files=[]; for(const x of list||[]){ const b=await (await fetch(x.url)).blob(); files.push(new File([b],x.name||'vivencia.bmpv',{type:'application/octet-stream'})); } if(cur) await home(); await importFiles(files); }catch(e){ toast('הקובץ לא נפתח: '+(e?.message||e)); } };
+window.__back=()=>{ if(!cur) return false; if(playing()&&!confirm('השיר מתנגן. לחזור לרשימה ולעצור?')) return true; home(); return true; };
+// (done: the app may delete its copies - the page has read them)
+window.__nativeIncoming=(list,done)=>{ toast('⏳ פותח את הויונסיה…'); return enqueue(async()=>{ try{ const files=[]; for(const x of list||[]){ const b=await (await fetch(x.url)).blob(); files.push(new File([b],x.name||'vivencia.bmpv',{type:'application/octet-stream'})); } if(done) fetch(done).catch(()=>{}); if(cur) await home(); await importNow(files); }catch(e){ toast('הקובץ לא נפתח: '+(e?.message||e)); } }); };
 // files shared to the app from Telegram / the files app arrive through the service worker
 async function takeShared(){ if(!/[?&]share=1/.test(location.search)) return false; history.replaceState(null,'',location.pathname);
   const files=await new Promise(res=>{ const r=indexedDB.open('bmpvshare',1); r.onupgradeneeded=()=>r.result.createObjectStore('f'); r.onsuccess=()=>{ const d=r.result, t=d.transaction('f','readwrite'), st=t.objectStore('f'), g=st.get('files'); g.onsuccess=()=>{ st.delete('files'); res(g.result||[]); }; g.onerror=()=>res([]); }; r.onerror=()=>res([]); });
-  if(!files.length){ toast('לא התקבל קובץ'); return false; } await home(); await importFiles(files); return true; }
+  if(!files.length){ toast('לא התקבל קובץ'); return false; } await home(); await importNow(files); return true; }
 async function cleanup(){ try{
   const ids=new Set((await allViv()).map(v=>v.id));
   const keys=await tx('audio','readonly',t=>req(t.objectStore('audio').getAllKeys()));
-  const orphan=keys.filter(k=>{ const id=String(k).split('/')[0]; return /^v\d+$/.test(id)&&!ids.has(id)&&Date.now()-Number(id.slice(1))>10*60*1000; });
+  const orphan=keys.filter(k=>{ const id=String(k).split('/')[0], m=id.match(/^v(\d+)(-[a-z0-9]*)?$/); return m&&!ids.has(id)&&Date.now()-Number(m[1])>10*60*1000; });
   if(orphan.length) await tx('audio','readwrite',t=>{ for(const k of orphan) t.objectStore('audio').delete(k); });
   const pk=await tx('parts','readonly',t=>req(t.objectStore('parts').getAllKeys())); let oldParts=0;
   for(const k of pk){ const r=await tx('parts','readonly',t=>req(t.objectStore('parts').get(k))); if(!r) continue;
     if(!r.at){ r.at=Date.now(); await tx('parts','readwrite',t=>{ t.objectStore('parts').put(r,k); }); }
-    else if(Date.now()-r.at>7*86400000){ await tx('parts','readwrite',t=>{ t.objectStore('parts').delete(k); }); oldParts++; } }
+    else if(Date.now()-r.at>PART_DAYS*86400000){ await tx('parts','readwrite',t=>{ t.objectStore('parts').delete(k); }); oldParts++; } }
   return {orphan:orphan.length,oldParts};
  }catch(e){ return {error:String(e?.message||e)}; } }
-window.__cleanup=cleanup;
-cleanup().then(()=>takeShared()).then(async ok=>{ if(ok) return; if(!(await openLast().catch(()=>false))) home(); }).catch(()=>home());
+window.__cleanup=()=>enqueue(cleanup);
+// first the screen, then the cleanup; both in the queue, so a file from the Android app waits for its turn
+enqueue(async()=>{ if(await takeShared()) return; if(!(await openLast().catch(()=>false))) await home(); }).catch(()=>home());
+enqueue(cleanup);
 })();
 </script>
 </body>

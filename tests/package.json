@@ -1,0 +1,7 @@
+{
+  "name": "vivencia-player-tests",
+  "private": true,
+  "description": "Regression tests of the phone player (docs/index.html) in a real Chrome",
+  "scripts": { "test": "node player.test.js" },
+  "devDependencies": { "playwright-core": "^1.50.0" }
+}
